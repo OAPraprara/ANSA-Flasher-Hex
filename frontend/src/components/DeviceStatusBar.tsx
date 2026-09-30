@@ -7,30 +7,40 @@ export const DeviceStatusBar: React.FC = () => {
   const [status, setStatus] = useState<DeviceStatus>('disconnected');
 
   useEffect(() => {
-    // Listen for backend events (e.g., from Rust) regarding USB status
-    const setupListener = async () => {
-      const unlisten = await listen<string>('usb-status', (event) => {
-        const payload = event.payload.toLowerCase();
-        if (payload.includes('st-link') || payload.includes('swd')) {
+    type UsbDeviceInfo = {
+      vendor_id: number;
+      product_id: number;
+      device_type: string;
+    };
+
+    const setupListeners = async () => {
+      const unlistenConnected = await listen<UsbDeviceInfo>('usb-device-connected', (event) => {
+        const type = event.payload.device_type.toLowerCase();
+        if (type.includes('st-link') || type.includes('swd')) {
           setStatus('stlink');
-        } else if (payload.includes('dfu') || payload.includes('bootloader')) {
+        } else if (type.includes('dfu') || type.includes('bootloader')) {
           setStatus('dfu');
-        } else {
-          setStatus('disconnected');
         }
       });
 
-      return unlisten;
+      const unlistenDisconnected = await listen<UsbDeviceInfo>('usb-device-disconnected', () => {
+        setStatus('disconnected');
+      });
+
+      return () => {
+        unlistenConnected();
+        unlistenDisconnected();
+      };
     };
 
-    let unlistenFn: (() => void) | undefined;
-    setupListener().then((fn) => {
-      unlistenFn = fn;
+    let cleanupFn: (() => void) | undefined;
+    setupListeners().then((fn) => {
+      cleanupFn = fn;
     });
 
     return () => {
-      if (unlistenFn) {
-        unlistenFn();
+      if (cleanupFn) {
+        cleanupFn();
       }
     };
   }, []);

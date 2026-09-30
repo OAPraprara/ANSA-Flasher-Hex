@@ -21,11 +21,14 @@ export const App: React.FC = () => {
   useEffect(() => {
     const fetchManifest = async () => {
       try {
-        const res = await fetch("https://pub-204a9a1fa59a4769a5622b8b9fb81b14.r2.dev/manifest.json");
-        const data = await res.json();
+        // Fetch from Cloudflare using Rust backend to bypass CORS
+        const manifestStr = await invoke<string>("fetch_manifest", {
+          url: "https://pub-204a9a1fa59a4769a5622b8b9fb81b14.r2.dev/manifest.json"
+        });
+        const data = JSON.parse(manifestStr);
         setManifest(data);
       } catch (e) {
-        console.error("Failed to fetch manifest from R2, falling back to local:", e);
+        console.error("Failed to fetch manifest from cloud, falling back to local:", e);
         try {
           const res = await fetch("/manifest.json");
           const data = await res.json();
@@ -63,7 +66,7 @@ export const App: React.FC = () => {
       // Step 1: Download firmware
       const firmwarePath = await invoke<string>("download_firmware", { 
         url: selectedVersion.url, 
-        outputPath: `temp_${selectedBoard.id}.bin` 
+        outputPath: `../temp_${selectedBoard.id}.bin` 
       });
 
       // Step 2: Verify SHA

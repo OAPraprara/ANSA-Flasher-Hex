@@ -51,6 +51,11 @@ fn select_firmware(
 }
 
 #[tauri::command]
+async fn fetch_manifest(url: String) -> Result<String, String> {
+    downloader::fetch_manifest(&url).await
+}
+
+#[tauri::command]
 fn verify_firmware_sha256(
     file_path: String,
     expected_hash: String,
@@ -164,6 +169,7 @@ fn main() {
             download_firmware,
             download_signature,
             select_firmware,
+            fetch_manifest,
             verify_firmware_sha256,
             validate_firmware_size,
             verify_firmware_signature,

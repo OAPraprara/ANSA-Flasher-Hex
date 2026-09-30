@@ -26,7 +26,7 @@
           "version": "1.0.0",
           "channel": "stable",
           "url": "https://pub-204a9a1fa59a4769a5622b8b9fb81b14.r2.dev/firmware/blackpill_v1.0.0.bin",
-          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "sha256": "131fca0e17b1eda8d2b128f616fea34ac4a5bf28dfbee26d8217ccc24cc98095",
           "signature_url": "https://pub-204a9a1fa59a4769a5622b8b9fb81b14.r2.dev/firmware/blackpill_v1.0.0.bin.sig",
           "size_bytes": 65536
         }

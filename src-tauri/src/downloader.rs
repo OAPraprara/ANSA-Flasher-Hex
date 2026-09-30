@@ -323,3 +323,26 @@ mod tests {
             .expect("Failed to remove test firmware");
     }
 }
+
+pub async fn fetch_manifest(url: &str) -> Result<String, String> {
+    let client = reqwest::Client::new();
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| format!("Manifest fetch request failed: {}", error))?;
+
+    if !response.status().is_success() {
+        return Err(format!(
+            "Manifest fetch failed with HTTP status: {}",
+            response.status()
+        ));
+    }
+
+    let manifest_text = response
+        .text()
+        .await
+        .map_err(|error| format!("Failed to read manifest text: {}", error))?;
+
+    Ok(manifest_text)
+}
