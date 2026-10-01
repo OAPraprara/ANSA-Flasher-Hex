@@ -7,6 +7,7 @@ mod progress_parser;
 mod progress_bridge;
 mod crypto;
 mod flash_gate;
+mod uart_listener;
 
 use std::sync::Mutex;
 
@@ -48,11 +49,6 @@ fn select_firmware(
         &version,
         &channel,
     )
-}
-
-#[tauri::command]
-async fn fetch_manifest(url: String) -> Result<String, String> {
-    downloader::fetch_manifest(&url).await
 }
 
 #[tauri::command]
@@ -159,6 +155,22 @@ fn flash_firmware_stlink_verified(
     )
 }
 
+// T4.11 - Host UART Boot Verification
+#[tauri::command]
+fn verify_uart_boot(
+    port_name: String,
+    baud_rate: u32,
+    expected_banner: String,
+    timeout_seconds: u64,
+) -> Result<String, String> {
+    uart_listener::verify_boot_banner(
+        &port_name,
+        baud_rate,
+        &expected_banner,
+        timeout_seconds,
+    )
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(AppState {
@@ -169,14 +181,14 @@ fn main() {
             download_firmware,
             download_signature,
             select_firmware,
-            fetch_manifest,
             verify_firmware_sha256,
             validate_firmware_size,
             verify_firmware_signature,
             flash_firmware_dfu,
             flash_firmware_stlink,
             flash_firmware_dfu_verified,
-            flash_firmware_stlink_verified
+            flash_firmware_stlink_verified,
+            verify_uart_boot
         ])
         .setup(|app| {
             let app_handle = app.handle().clone();
