@@ -80,5 +80,5 @@ jobs:
           releaseDraft: false
           prerelease: false
           projectPath: "."
-          tauriScript: "npm --prefix frontend run tauri"
+          tauriScript: "npm --prefix frontend tauri"
           args: ${{ matrix.args }}
