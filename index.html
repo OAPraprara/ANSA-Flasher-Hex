@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ANSA Flasher - STM32 Firmware Installer</title>
-    <meta name="description" content="ANSA Flasher is a plug-and-play install tool for STM32 firmware.">
+    <title>ANSA Flasher - Local STM32 .hex Firmware Flasher</title>
+    <meta name="description" content="ANSA Flasher is a standalone desktop tool for flashing local .hex firmware onto STM32F411, STM32F446RE, STM32F401, and STM32F103 boards over USB.">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap" rel="stylesheet">
     <style>
         :root {
@@ -54,11 +54,29 @@
         }
 
         .hero p {
-            font-size: 1.25rem;
+            font-size: 1.2rem;
             color: var(--secondary-text);
-            margin-bottom: 3rem;
+            margin-bottom: 2.5rem;
             font-weight: 300;
             line-height: 1.6;
+        }
+
+        .chips {
+            display: flex;
+            justify-content: center;
+            gap: 0.6rem;
+            flex-wrap: wrap;
+            margin-bottom: 2rem;
+        }
+
+        .chip-badge {
+            font-size: 0.8rem;
+            font-weight: 600;
+            padding: 0.35rem 0.75rem;
+            border-radius: 9999px;
+            background: rgba(59, 130, 246, 0.12);
+            border: 1px solid rgba(59, 130, 246, 0.3);
+            color: #93c5fd;
         }
 
         .download-section {
@@ -68,6 +86,15 @@
             padding: 3rem 2rem;
             backdrop-filter: blur(12px);
             box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+        }
+
+        .version-tag {
+            display: inline-block;
+            font-size: 0.8rem;
+            color: #93c5fd;
+            margin-bottom: 1.25rem;
+            font-weight: 600;
+            letter-spacing: 0.04em;
         }
 
         .primary-btn {
@@ -120,7 +147,6 @@
             to { opacity: 1; transform: translateY(0); }
         }
 
-        /* Micro-animations for background */
         .blob {
             position: absolute;
             filter: blur(80px);
@@ -128,7 +154,7 @@
             opacity: 0.4;
             animation: float 10s infinite ease-in-out alternate;
         }
-        
+
         .blob-1 {
             top: 10%;
             left: 15%;
@@ -154,7 +180,7 @@
 
         @media (max-width: 600px) {
             .hero h1 { font-size: 3rem; }
-            .hero p { font-size: 1.1rem; }
+            .hero p { font-size: 1.05rem; }
             .secondary-downloads { flex-direction: column; gap: 1rem; }
         }
     </style>
@@ -166,59 +192,82 @@
     <div class="container">
         <div class="hero">
             <h1>ANSA Flasher</h1>
-            <p>A fast, plug-and-play install tool for flashing STM32 firmware effortlessly.</p>
+            <p>A standalone desktop tool to flash local <code>.hex</code> firmware onto STM32 boards over USB DFU or ST-Link—no external IDE or CLI required.</p>
+            <div class="chips">
+                <span class="chip-badge">STM32F411</span>
+                <span class="chip-badge">STM32F446RE</span>
+                <span class="chip-badge">STM32F401</span>
+                <span class="chip-badge">STM32F103</span>
+            </div>
         </div>
 
         <div class="download-section">
-            <a href="#" id="primary-download" class="primary-btn">Detecting OS...</a>
-            
+            <div class="version-tag" id="release-version">Latest Release</div><br>
+            <a href="https://github.com/OAPraprara/ANSA-Flasher-Hex/releases/latest" id="primary-download" class="primary-btn">Detecting OS...</a>
+
             <div class="secondary-downloads" id="fallback-downloads">
-                <a href="https://pub-204a9a1fa59a4769a5622b8b9fb81b14.r2.dev/ansa-flasher-setup.exe" class="secondary-link" data-os="Windows">Windows (.exe)</a>
-                <a href="https://pub-204a9a1fa59a4769a5622b8b9fb81b14.r2.dev/ansa-flasher-setup.dmg" class="secondary-link" data-os="macOS">macOS (.dmg)</a>
-                <a href="https://pub-204a9a1fa59a4769a5622b8b9fb81b14.r2.dev/ansa-flasher-setup.AppImage" class="secondary-link" data-os="Linux">Linux (.AppImage)</a>
+                <a href="https://github.com/OAPraprara/ANSA-Flasher-Hex/releases/latest" class="secondary-link" data-os="Windows">Windows (.exe)</a>
+                <a href="https://github.com/OAPraprara/ANSA-Flasher-Hex/releases/latest" class="secondary-link" data-os="macOS">macOS (.dmg)</a>
+                <a href="https://github.com/OAPraprara/ANSA-Flasher-Hex/releases/latest" class="secondary-link" data-os="Linux">Linux (.AppImage)</a>
             </div>
         </div>
     </div>
 
     <script>
-        document.addEventListener('DOMContentLoaded', () => {
-            const bucketUrl = 'https://pub-204a9a1fa59a4769a5622b8b9fb81b14.r2.dev';
+        document.addEventListener('DOMContentLoaded', async () => {
+            const repo = 'OAPraprara/ANSA-Flasher-Hex';
+            const releasesFallbackUrl = `https://github.com/${repo}/releases/latest`;
 
             const downloads = {
-                'Windows': { url: `${bucketUrl}/ansa-flasher-setup.exe`, label: 'Download for Windows' },
-                'macOS': { url: `${bucketUrl}/ansa-flasher-setup.dmg`, label: 'Download for macOS' },
-                'Linux': { url: `${bucketUrl}/ansa-flasher-setup.AppImage`, label: 'Download for Linux' }
+                Windows: { url: releasesFallbackUrl, label: 'Download for Windows (.exe)' },
+                macOS: { url: releasesFallbackUrl, label: 'Download for macOS (.dmg)' },
+                Linux: { url: releasesFallbackUrl, label: 'Download for Linux (.AppImage)' }
             };
 
             function detectOS() {
                 const userAgent = navigator.userAgent || navigator.vendor || window.opera;
-                
-                if (/windows phone/i.test(userAgent) || /windows/i.test(userAgent)) {
-                    return 'Windows';
+                if (/windows phone/i.test(userAgent) || /windows/i.test(userAgent)) return 'Windows';
+                if (/macintosh|mac os x/i.test(userAgent)) return 'macOS';
+                if (/linux/i.test(userAgent)) return 'Linux';
+                return 'Windows';
+            }
+
+            try {
+                const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`);
+                if (res.ok) {
+                    const release = await res.json();
+                    const versionEl = document.getElementById('release-version');
+                    if (release.tag_name) {
+                        versionEl.textContent = `Latest Release · ${release.tag_name}`;
+                    }
+                    const assets = Array.isArray(release.assets) ? release.assets : [];
+                    const winAsset = assets.find(a => a.name.endsWith('-setup.exe')) || assets.find(a => a.name.endsWith('.msi'));
+                    const macAsset = assets.find(a => a.name.endsWith('.dmg'));
+                    const linuxAsset = assets.find(a => a.name.endsWith('.AppImage')) || assets.find(a => a.name.endsWith('.deb'));
+
+                    if (winAsset) downloads.Windows.url = winAsset.browser_download_url;
+                    if (macAsset) downloads.macOS.url = macAsset.browser_download_url;
+                    if (linuxAsset) downloads.Linux.url = linuxAsset.browser_download_url;
                 }
-                if (/macintosh|mac os x/i.test(userAgent)) {
-                    return 'macOS';
-                }
-                if (/linux/i.test(userAgent)) {
-                    return 'Linux';
-                }
-                return 'Windows'; // Default fallback
+            } catch (err) {
+                console.warn('Could not query latest GitHub release metadata:', err);
             }
 
             const currentOS = detectOS();
             const primaryBtn = document.getElementById('primary-download');
-            const fallbackContainer = document.getElementById('fallback-downloads');
-            const fallbackLinks = fallbackContainer.querySelectorAll('.secondary-link');
+            const fallbackLinks = document.querySelectorAll('#fallback-downloads .secondary-link');
 
-            // Update primary button
             if (downloads[currentOS]) {
                 primaryBtn.textContent = downloads[currentOS].label;
                 primaryBtn.href = downloads[currentOS].url;
             }
 
-            // Hide the primary OS from the fallback list
             fallbackLinks.forEach(link => {
-                if (link.getAttribute('data-os') === currentOS) {
+                const os = link.getAttribute('data-os');
+                if (os && downloads[os]) {
+                    link.href = downloads[os].url;
+                }
+                if (os === currentOS) {
                     link.classList.add('hidden');
                 }
             });

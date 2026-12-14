@@ -3,13 +3,16 @@ use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
-// ST-Link USB identification
+// ST-Link USB identification (V2, V2-1, V3)
 const STLINK_VID: u16 = 0x0483;
 
-const STLINK_PIDS: [u16; 3] = [
-    0x3748,
-    0x374B,
-    0x374E,
+const STLINK_PIDS: [u16; 6] = [
+    0x3748, // ST-Link/V2
+    0x374B, // ST-Link/V2-1
+    0x374E, // ST-Link/V3
+    0x374F, // ST-Link/V3 (2VCP)
+    0x3753, // ST-Link/V3 (Bridge)
+    0x3754, // ST-Link/V3 Minie
 ];
 
 // STM32 USB DFU identification
@@ -44,11 +47,9 @@ pub fn enumerate_usb_devices() -> Result<Vec<UsbDeviceInfo>, String> {
     let mut result = Vec::new();
 
     for device in devices.iter() {
-        let descriptor = device
-            .device_descriptor()
-            .map_err(|error| {
-                format!("Failed to read USB device descriptor: {}", error)
-            })?;
+        let Ok(descriptor) = device.device_descriptor() else {
+            continue;
+        };
 
         let vendor_id = descriptor.vendor_id();
         let product_id = descriptor.product_id();
@@ -125,4 +126,19 @@ pub fn start_usb_monitor(app_handle: AppHandle) {
             thread::sleep(Duration::from_secs(1));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identifies_stlink_and_dfu_devices() {
+        assert_eq!(identify_usb_device(0x0483, 0xDF11), "STM32 USB DFU");
+        assert_eq!(identify_usb_device(0x0483, 0x3748), "ST-Link");
+        assert_eq!(identify_usb_device(0x0483, 0x374B), "ST-Link");
+        assert_eq!(identify_usb_device(0x0483, 0x374E), "ST-Link");
+        assert_eq!(identify_usb_device(0x0483, 0x374F), "ST-Link");
+        assert_eq!(identify_usb_device(0x1234, 0x5678), "Unknown");
+    }
 }

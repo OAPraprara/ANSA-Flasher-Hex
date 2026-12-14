@@ -2,165 +2,213 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { DeviceStatusBar } from './components/DeviceStatusBar';
 import { BoardPicker } from './components/BoardPicker';
-import { VersionPicker } from './components/VersionPicker';
-import { CustomizationForm, CustomConfig } from './components/CustomizationForm';
+import { HexFilePicker } from './components/HexFilePicker';
 import { FlashingProgress } from './components/FlashingProgress';
 import { ConfirmationModal } from './components/ConfirmationModal';
 import { SuccessScreen } from './components/SuccessScreen';
-import { Manifest, Board, FirmwareVersion } from './types';
+import { SUPPORTED_BOARDS } from './data/boards';
+import { DeviceConnectionState, FlashTransport, HexFileInfo } from './types';
 
 export const App: React.FC = () => {
-  const [manifest, setManifest] = useState<Manifest | null>(null);
-  const [selectedBoardId, setSelectedBoardId] = useState<string | null>(null);
-  const [selectedVersion, setSelectedVersion] = useState<FirmwareVersion | null>(null);
-  const [customConfig, setCustomConfig] = useState<CustomConfig>({});
-  
+  const [selectedBoardId, setSelectedBoardId] = useState<string | null>(SUPPORTED_BOARDS[0].id);
+  const [selectedTransport, setSelectedTransport] = useState<FlashTransport>(SUPPORTED_BOARDS[0].defaultTransport);
+  const [selectedHexPath, setSelectedHexPath] = useState<string | null>(null);
+  const [hexInfo, setHexInfo] = useState<HexFileInfo | null>(null);
+  const [hexError, setHexError] = useState<string | null>(null);
+  const [isInspecting, setIsInspecting] = useState(false);
+
+  const [isFlashing, setIsFlashing] = useState(false);
+  const [flashError, setFlashError] = useState<string | null>(null);
+  const [progressResetKey, setProgressResetKey] = useState(0);
   const [showConfirm, setShowConfirm] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
 
-  useEffect(() => {
-    const fetchManifest = async () => {
-      try {
-        // Fetch from Cloudflare using Rust backend to bypass CORS
-        const manifestStr = await invoke<string>("fetch_manifest", {
-          url: "https://pub-204a9a1fa59a4769a5622b8b9fb81b14.r2.dev/manifest.json"
-        });
-        const data = JSON.parse(manifestStr);
-        setManifest(data);
-      } catch (e) {
-        console.error("Failed to fetch manifest from cloud, falling back to local:", e);
-        try {
-          const res = await fetch("/manifest.json");
-          const data = await res.json();
-          setManifest(data);
-        } catch (localErr) {
-          console.error("Failed to load local manifest:", localErr);
-        }
-      }
-    };
-    fetchManifest();
+  const [deviceConnection, setDeviceConnection] = useState<DeviceConnectionState>({
+    stlinkConnected: false,
+    dfuConnected: false,
+  });
+
+  const selectedBoard = SUPPORTED_BOARDS.find((b) => b.id === selectedBoardId);
+
+  const handleSelectBoard = useCallback((boardId: string) => {
+    setSelectedBoardId(boardId);
+    setFlashError(null);
+    const board = SUPPORTED_BOARDS.find((b) => b.id === boardId);
+    if (board) {
+      setSelectedTransport(board.defaultTransport);
+    }
   }, []);
 
-  const selectedBoard = manifest?.boards.find(b => b.id === selectedBoardId);
-
-  // If a board is selected but no version, or board changes, reset version or auto-select first
-  useEffect(() => {
-    if (selectedBoard && selectedBoard.versions.length > 0) {
-      if (!selectedVersion || !selectedBoard.versions.find(v => v.version === selectedVersion.version)) {
-        setSelectedVersion(selectedBoard.versions[0]);
-      }
-    } else {
-      setSelectedVersion(null);
+  const inspectHex = useCallback(async (filePath: string, mcuId: string) => {
+    setIsInspecting(true);
+    setHexError(null);
+    setFlashError(null);
+    try {
+      const info = await invoke<HexFileInfo>('inspect_hex_file', {
+        filePath,
+        mcuId,
+      });
+      setHexInfo(info);
+    } catch (err) {
+      setHexInfo(null);
+      setHexError(String(err));
+    } finally {
+      setIsInspecting(false);
     }
-  }, [selectedBoardId, selectedBoard]);
+  }, []);
 
-  const handleCustomConfigChange = useCallback((config: CustomConfig) => {
-    setCustomConfig(config);
+  // Re-validate selected .hex file if user switches to a different MCU
+  useEffect(() => {
+    if (selectedHexPath && selectedBoard) {
+      inspectHex(selectedHexPath, selectedBoard.mcuId);
+    }
+  }, [selectedBoard, selectedHexPath, inspectHex]);
+
+  const handleFileSelected = useCallback(
+    (filePath: string) => {
+      setSelectedHexPath(filePath);
+      if (selectedBoard) {
+        inspectHex(filePath, selectedBoard.mcuId);
+      }
+    },
+    [selectedBoard, inspectHex]
+  );
+
+  const handleClearFile = useCallback(() => {
+    setSelectedHexPath(null);
+    setHexInfo(null);
+    setHexError(null);
+    setFlashError(null);
   }, []);
 
   const handleFlashConfirm = async () => {
     setShowConfirm(false);
-    if (!selectedBoard || !selectedVersion) return;
+    if (!selectedBoard || !hexInfo) return;
+
+    setFlashError(null);
+    setProgressResetKey((k) => k + 1);
+    setIsFlashing(true);
 
     try {
-      // Step 1: Download firmware
-      const firmwarePath = await invoke<string>("download_firmware", { 
-        url: selectedVersion.url, 
-        outputPath: `../temp_${selectedBoard.id}.bin` 
-      });
-
-      // Step 2: Verify SHA
-      const isValid = await invoke<boolean>("verify_firmware_sha256", { 
-        filePath: firmwarePath, 
-        expectedHash: selectedVersion.sha256 
-      });
-
-      if (!isValid) {
-        alert("Firmware verification failed! Hash mismatch.");
-        return;
-      }
-
-      // Step 3: Flash based on transport
-      if (selectedBoard.transport === "dfu") {
-        await invoke("flash_firmware_dfu", { firmwarePath });
+      if (selectedTransport === 'dfu') {
+        await invoke('flash_firmware_dfu', {
+          firmwarePath: hexInfo.path,
+          mcuId: selectedBoard.mcuId,
+        });
       } else {
-        // default to swd/stlink
-        await invoke("flash_firmware_stlink", { firmwarePath });
+        await invoke('flash_firmware_stlink', {
+          firmwarePath: hexInfo.path,
+          mcuId: selectedBoard.mcuId,
+        });
       }
-      
-      // Step 4: Show success screen
       setShowSuccess(true);
     } catch (err) {
-      console.error("Flashing failed:", err);
-      alert("Flashing failed: " + err);
+      console.error('Flashing failed:', err);
+      setFlashError(String(err));
+    } finally {
+      setIsFlashing(false);
     }
+  };
+
+  const handleFlashAgain = () => {
+    setShowSuccess(false);
+    setShowConfirm(true);
   };
 
   const resetFlow = () => {
     setShowSuccess(false);
-    setSelectedBoardId(null);
-    setSelectedVersion(null);
+    setFlashError(null);
+    handleClearFile();
   };
 
-  if (showSuccess && selectedBoard && selectedVersion) {
+  const targetHardwareReady =
+    selectedTransport === 'dfu' ? deviceConnection.dfuConnected : deviceConnection.stlinkConnected;
+
+  const canFlash = Boolean(selectedBoard && hexInfo && !hexError && !isInspecting && !isFlashing);
+
+  if (showSuccess && selectedBoard && hexInfo) {
     return (
-      <SuccessScreen 
-        boardName={selectedBoard.name} 
-        version={selectedVersion.version} 
-        transport={selectedBoard.transport} 
-        customConfig={customConfig} 
-        onReset={resetFlow} 
+      <SuccessScreen
+        boardName={selectedBoard.name}
+        fileName={hexInfo.name}
+        imageSizeBytes={hexInfo.imageSizeBytes}
+        startAddress={hexInfo.startAddress}
+        transport={selectedTransport}
+        onFlashAgain={handleFlashAgain}
+        onReset={resetFlow}
       />
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 p-8 pb-32 font-sans flex flex-col gap-8">
-      <header className="text-center mb-8">
+    <div className="min-h-screen bg-slate-950 p-8 pb-28 font-sans flex flex-col gap-8">
+      <header className="text-center">
         <h1 className="text-4xl font-bold text-white mb-2 tracking-tight">ANSA Flasher</h1>
-        <p className="text-slate-400">Firmware Deployment Tool</p>
+        <p className="text-slate-400">Local STM32 .hex Firmware Flasher</p>
       </header>
 
-      <main className="max-w-4xl mx-auto w-full space-y-12">
+      <main className="max-w-5xl mx-auto w-full space-y-10">
         <section>
-          <BoardPicker 
-            boards={manifest?.boards || []} 
-            selectedBoardId={selectedBoardId} 
-            onSelectBoard={setSelectedBoardId} 
+          <BoardPicker
+            boards={SUPPORTED_BOARDS}
+            selectedBoardId={selectedBoardId}
+            selectedTransport={selectedTransport}
+            onSelectBoard={handleSelectBoard}
+            onSelectTransport={setSelectedTransport}
           />
         </section>
 
-        <section className="flex flex-col items-center gap-6">
-          <VersionPicker 
-            versions={selectedBoard?.versions || []} 
-            selectedVersion={selectedVersion} 
-            onSelectVersion={setSelectedVersion} 
+        <section>
+          <HexFilePicker
+            disabled={!selectedBoard}
+            hexInfo={hexInfo}
+            hexError={hexError}
+            isInspecting={isInspecting}
+            onFileSelected={handleFileSelected}
+            onClearFile={handleClearFile}
           />
-          <CustomizationForm onChange={handleCustomConfigChange} />
         </section>
 
-        <section className="flex justify-center mt-12">
-          <button 
+        {selectedBoard && !targetHardwareReady && (
+          <div className="p-4 rounded-xl bg-amber-950/40 border border-amber-500/30 text-amber-200 text-sm text-center">
+            {selectedTransport === 'dfu'
+              ? 'No STM32 DFU bootloader detected yet. Hold BOOT0 (or BOOT button), press Reset, and connect via USB.'
+              : 'No ST-Link (SWD) probe detected yet. Connect your Nucleo or ST-Link adapter via USB.'}
+          </div>
+        )}
+
+        {flashError && (
+          <div className="p-4 rounded-xl bg-red-950/50 border border-red-500/40 text-red-200 text-sm">
+            <strong className="block text-red-400 mb-1">Flashing Error</strong>
+            <span className="font-mono text-xs break-all">{flashError}</span>
+          </div>
+        )}
+
+        <section className="flex justify-center pt-2">
+          <button
+            type="button"
             onClick={() => setShowConfirm(true)}
-            disabled={!selectedBoard || !selectedVersion}
-            className={`px-8 py-4 font-bold rounded-xl shadow-[0_0_20px_rgba(37,99,235,0.4)] transition-all text-lg tracking-wide focus:outline-none focus:ring-2 focus:ring-blue-500/50 
-              ${!selectedBoard || !selectedVersion 
-                ? 'bg-slate-700 text-slate-400 cursor-not-allowed shadow-none' 
-                : 'bg-blue-600 hover:bg-blue-500 text-white hover:shadow-[0_0_30px_rgba(37,99,235,0.6)] active:scale-95'}`}
+            disabled={!canFlash}
+            className={`px-10 py-4 font-bold rounded-xl shadow-[0_0_20px_rgba(37,99,235,0.4)] transition-all text-lg tracking-wide focus:outline-none focus:ring-2 focus:ring-blue-500/50 ${
+              !canFlash
+                ? 'bg-slate-700 text-slate-400 cursor-not-allowed shadow-none'
+                : 'bg-blue-600 hover:bg-blue-500 text-white hover:shadow-[0_0_30px_rgba(37,99,235,0.6)] active:scale-95'
+            }`}
           >
-            FLASH DEVICE
+            {isFlashing ? 'FLASHING...' : 'FLASH DEVICE'}
           </button>
         </section>
       </main>
 
-      <DeviceStatusBar />
-      <FlashingProgress />
-      <ConfirmationModal 
-        isOpen={showConfirm} 
-        onClose={() => setShowConfirm(false)} 
-        onConfirm={handleFlashConfirm} 
+      <DeviceStatusBar onStatusChange={setDeviceConnection} />
+      <FlashingProgress resetKey={progressResetKey} />
+      <ConfirmationModal
+        isOpen={showConfirm}
+        onClose={() => setShowConfirm(false)}
+        onConfirm={handleFlashConfirm}
         board={selectedBoard}
-        version={selectedVersion!}
+        hexFile={hexInfo}
+        transport={selectedTransport}
       />
     </div>
   );

@@ -1,60 +1,110 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { DeviceConnectionState, UsbDeviceInfo } from '../types';
 
-type DeviceStatus = 'disconnected' | 'stlink' | 'dfu';
+type DeviceStatus = 'disconnected' | 'stlink' | 'dfu' | 'both';
 
-export const DeviceStatusBar: React.FC = () => {
-  const [status, setStatus] = useState<DeviceStatus>('disconnected');
+interface DeviceStatusBarProps {
+  onStatusChange?: (state: DeviceConnectionState) => void;
+}
 
-  useEffect(() => {
-    type UsbDeviceInfo = {
-      vendor_id: number;
-      product_id: number;
-      device_type: string;
-    };
+function classifyDevice(device: UsbDeviceInfo): 'stlink' | 'dfu' | null {
+  const type = device.device_type.toLowerCase();
+  if (type.includes('st-link') || type.includes('swd')) {
+    return 'stlink';
+  }
+  if (type.includes('dfu') || type.includes('bootloader')) {
+    return 'dfu';
+  }
+  return null;
+}
 
-    const setupListeners = async () => {
-      const unlistenConnected = await listen<UsbDeviceInfo>('usb-device-connected', (event) => {
-        const type = event.payload.device_type.toLowerCase();
-        if (type.includes('st-link') || type.includes('swd')) {
-          setStatus('stlink');
-        } else if (type.includes('dfu') || type.includes('bootloader')) {
-          setStatus('dfu');
-        }
-      });
+export const DeviceStatusBar: React.FC<DeviceStatusBarProps> = ({ onStatusChange }) => {
+  const [devices, setDevices] = useState<UsbDeviceInfo[]>([]);
+  const [usbError, setUsbError] = useState<string | null>(null);
 
-      const unlistenDisconnected = await listen<UsbDeviceInfo>('usb-device-disconnected', () => {
-        setStatus('disconnected');
-      });
-
-      return () => {
-        unlistenConnected();
-        unlistenDisconnected();
-      };
-    };
-
-    let cleanupFn: (() => void) | undefined;
-    setupListeners().then((fn) => {
-      cleanupFn = fn;
-    });
-
-    return () => {
-      if (cleanupFn) {
-        cleanupFn();
-      }
-    };
+  const refreshDevices = useCallback(async () => {
+    try {
+      const current = await invoke<UsbDeviceInfo[]>('get_usb_devices');
+      setDevices(current.filter((d) => classifyDevice(d) !== null));
+      setUsbError(null);
+    } catch (err) {
+      console.error('Failed to enumerate USB devices:', err);
+      setUsbError(String(err));
+    }
   }, []);
 
-  const cycleMockStatus = () => {
-    setStatus((prev) => {
-      if (prev === 'disconnected') return 'stlink';
-      if (prev === 'stlink') return 'dfu';
-      return 'disconnected';
-    });
-  };
+  useEffect(() => {
+    refreshDevices();
+    const intervalId = window.setInterval(refreshDevices, 2000);
+
+    let unlistenConnected: (() => void) | undefined;
+    let unlistenDisconnected: (() => void) | undefined;
+    let disposed = false;
+
+    const setupListeners = async () => {
+      try {
+        const unConnected = await listen<UsbDeviceInfo>('usb-device-connected', () => {
+          refreshDevices();
+        });
+        const unDisconnected = await listen<UsbDeviceInfo>('usb-device-disconnected', () => {
+          refreshDevices();
+        });
+        if (disposed) {
+          unConnected();
+          unDisconnected();
+        } else {
+          unlistenConnected = unConnected;
+          unlistenDisconnected = unDisconnected;
+        }
+      } catch (err) {
+        console.warn('USB event listener unavailable:', err);
+      }
+    };
+
+    setupListeners();
+
+    return () => {
+      disposed = true;
+      window.clearInterval(intervalId);
+      if (unlistenConnected) unlistenConnected();
+      if (unlistenDisconnected) unlistenDisconnected();
+    };
+  }, [refreshDevices]);
+
+  const stlinkConnected = devices.some((d) => classifyDevice(d) === 'stlink');
+  const dfuConnected = devices.some((d) => classifyDevice(d) === 'dfu');
+
+  useEffect(() => {
+    onStatusChange?.({ stlinkConnected, dfuConnected });
+  }, [stlinkConnected, dfuConnected, onStatusChange]);
+
+  const status: DeviceStatus =
+    stlinkConnected && dfuConnected
+      ? 'both'
+      : stlinkConnected
+        ? 'stlink'
+        : dfuConnected
+          ? 'dfu'
+          : 'disconnected';
 
   const getStatusConfig = () => {
+    if (usbError) {
+      return {
+        text: 'USB detection unavailable (open inside the ANSA Flasher app window, not a browser)',
+        indicatorStyle: 'bg-amber-500 shadow-[0_0_10px_rgba(245,158,11,0.8)]',
+        textStyle: 'text-amber-300',
+      };
+    }
+
     switch (status) {
+      case 'both':
+        return {
+          text: 'ST-Link (SWD) & STM32 BOOTLOADER (DFU) Connected',
+          indicatorStyle: 'bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.8)]',
+          textStyle: 'text-emerald-400',
+        };
       case 'stlink':
         return {
           text: 'ST-Link (SWD) Connected',
@@ -65,12 +115,12 @@ export const DeviceStatusBar: React.FC = () => {
         return {
           text: 'STM32 BOOTLOADER (DFU) Connected',
           indicatorStyle: 'bg-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.8)]',
-          textStyle: 'text-blue-400', // could also use amber-500 if preferred
+          textStyle: 'text-blue-400',
         };
       case 'disconnected':
       default:
         return {
-          text: 'No Device Detected',
+          text: 'No STM32 Programmer or DFU Device Detected',
           indicatorStyle: 'bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.8)]',
           textStyle: 'text-red-400',
         };
@@ -80,26 +130,21 @@ export const DeviceStatusBar: React.FC = () => {
   const config = getStatusConfig();
 
   return (
-    <div className="fixed bottom-0 left-0 w-full h-12 flex items-center justify-between px-6 bg-slate-900 border-t border-slate-700 shadow-[0_-4px_15px_rgba(0,0,0,0.3)] z-50 font-sans">
-      
-      {/* Status Display */}
-      <div className="flex items-center gap-3">
-        <div className={`w-3 h-3 rounded-full transition-all duration-500 ${config.indicatorStyle}`} />
-        <span className={`text-sm font-semibold tracking-wide transition-colors duration-500 ${config.textStyle}`}>
+    <div className="fixed bottom-0 left-0 w-full h-12 flex items-center justify-between px-6 bg-slate-900 border-t border-slate-700 shadow-[0_-4px_15px_rgba(0,0,0,0.3)] z-40 font-sans">
+      <div className="flex items-center gap-3 min-w-0">
+        <div className={`w-3 h-3 shrink-0 rounded-full transition-all duration-300 ${config.indicatorStyle}`} />
+        <span className={`text-sm font-semibold tracking-wide truncate transition-colors duration-300 ${config.textStyle}`}>
           {config.text}
         </span>
       </div>
 
-      {/* Mock Toggle - Visible in Development Mode Only */}
-      {process.env.NODE_ENV === 'development' && (
-        <button
-          onClick={cycleMockStatus}
-          className="px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-600 rounded transition-all active:scale-95"
-          title="Cycle through hardware states manually"
-        >
-          Test Hardware States
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={refreshDevices}
+        className="px-3 py-1 shrink-0 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-600 rounded transition-all active:scale-95"
+      >
+        Refresh USB
+      </button>
     </div>
   );
 };

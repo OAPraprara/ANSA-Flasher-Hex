@@ -1,20 +1,33 @@
-export interface FirmwareVersion {
-  version: string;
-  channel: string;
-  url: string;
-  sha256: string;
-  signature_url: string;
-  size_bytes: number;
-}
+export type FlashTransport = 'swd' | 'dfu';
 
 export interface Board {
   id: string;
   name: string;
   mcu: string;
-  transport: "swd" | "dfu" | string;
-  versions: FirmwareVersion[];
+  mcuId: string;
+  flashSizeKB: number;
+  supportedTransports: FlashTransport[];
+  defaultTransport: FlashTransport;
+  notes: string;
 }
 
-export interface Manifest {
-  boards: Board[];
+export interface HexFileInfo {
+  path: string;
+  name: string;
+  fileSizeBytes: number;
+  startAddress: number;
+  endAddress: number;
+  imageSizeBytes: number;
+  segmentCount: number;
+}
+
+export interface UsbDeviceInfo {
+  vendor_id: number;
+  product_id: number;
+  device_type: string;
+}
+
+export interface DeviceConnectionState {
+  stlinkConnected: boolean;
+  dfuConnected: boolean;
 }

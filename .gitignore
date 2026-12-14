@@ -1,1 +1,6 @@
 .env
+frontend/node_modules/
+frontend/dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+temp_*.bin
